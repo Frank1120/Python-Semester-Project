@@ -20,7 +20,7 @@ def main():
     #custom_prediction = model_evaluation(model, x_test, y_test)
     #confusion_matrix_graph(y_test, custom_prediction)
     #plt.show()
-    #print(full_dataframe)
+    print(full_dataframe)
     additional_calculations(full_dataframe)
 
 def load_reviews():
@@ -34,7 +34,7 @@ def load_reviews():
     'WHERE cards.did IN (1691725909438, 1691370644857, 1758915141730, 1758914389578) AND revlog.type < 4', connection
                                 )
 
-    full_dataframe = pd.read_sql_query('SELECT * FROM revlog JOIN cards ON revlog.cid = cards.id JOIN notes ON cards.nid = notes.id WHERE cards.did IN (1691725909438, 1691370644857, 1758915141730, 1758914389578)', connection)
+    full_dataframe = pd.read_sql_query('SELECT revlog.id, revlog.cid, ease, lastIvl, time, revlog.type, flds, due, revlog.ivl, revlog.factor, reps FROM revlog JOIN cards ON revlog.cid = cards.id JOIN notes ON cards.nid = notes.id WHERE cards.did IN (1691725909438, 1691370644857, 1758915141730, 1758914389578)', connection)
 
     return ml_dataframe, full_dataframe
 
@@ -90,14 +90,16 @@ def confusion_matrix_graph(y_test, custom_prediction):
 def additional_calculations(full_dataframe):
     # Here is where i will include additional ideas such as: take all reviews and find an average amount of time per review, find average ivl, average time the review was at, card with most reviews, etc etc. Especially if my machine learning model is not particularly accurate, also total reviews ever
 
+    # The below section finds the word with the most reviews, the unique id (cid) of that word, splits it using str.split and Anki's unique field splitter (\x1f), and finds the total number of that particular word. 
     cid = full_dataframe['cid'].value_counts().idxmax()
-    most_frequent_word = full_dataframe.query('cid == @cid').iloc[:, 33].str.split('\x1f', expand=True)
-    # Working on the below
-    most_frequent_word_count = full_dataframe.query('cid == @cid').iloc[0].value_counts()
-    print(most_frequent_word)
-    print(most_frequent_word_count)
-    print(f"The word I have reviewed the most times is: {most_frequent_word[0].iloc[0]}, with a total number of ")
-    
+    most_frequent_word = full_dataframe.query('cid == @cid')['flds'].str.split('\x1f', expand=True)
+    most_frequent_word_count = len(full_dataframe.query('cid == @cid'))
+    print(f"The word I have reviewed the most times is: {most_frequent_word[0].iloc[0]}, with a total number of {most_frequent_word_count}")
+
+    #  Below section calculates average time a review was conducted at, WIP
+    average_time = full_dataframe['id'].sum() / len(full_dataframe['id']) / 86400
+    print(average_time)
+
 
 main()
 
