@@ -10,72 +10,97 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
-from sklearn.metrics import confusion_matrix
-from sklearn.metrics import accuracy_score
+from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
+import matplotlib.pyplot as plt
 
-# Initial connection to allow sqlite manipulation 
-connection = sqlite3.connect('Semester Project/collection.anki2')
+def main():
+    ml_dataframe, full_dataframe = load_reviews()
+    #X, y = data_preparation(ml_dataframe)
+    #model, x_test, y_test = train_model(X, y)
+    #custom_prediction = model_evaluation(model, x_test, y_test)
+    #confusion_matrix_graph(y_test, custom_prediction)
+    #plt.show()
+    #print(full_dataframe)
+    additional_calculations(full_dataframe)
 
-# Entire dataframe to allow reference to all columns, testing purposes
-full_dataframe = pd.read_sql_query('SELECT * FROM revlog JOIN cards ON revlog.cid = cards.id JOIN notes ON cards.nid = notes.id WHERE cards.did IN (1691725909438, 1691370644857, 1758915141730, 1758914389578)', connection)
+def load_reviews():
+    # Initial connection to allow sqlite manipulation 
+    connection = sqlite3.connect('Semester Project/collection.anki2')
 
-# Actual machine learning dataframe that pulls particular columns needed to evaluate things like days since review, previous successes/failures, etc. 
-# Removed flds while working with data columns to better visualize without unevenness
-ml_dataframe = pd.read_sql_query('SELECT revlog.id, revlog.cid, ease, time, revlog.type FROM revlog JOIN cards ON revlog.cid = cards.id ' \
-'JOIN notes ON cards.nid = notes.id ' \
-'WHERE cards.did IN (1691725909438, 1691370644857, 1758915141730, 1758914389578) AND revlog.type < 4', connection
-                              )
+    # Actual machine learning dataframe that pulls particular columns needed to evaluate things like days since review, previous successes/failures, etc. 
+    # Removed flds while working with data columns to better visualize without unevenness
+    ml_dataframe = pd.read_sql_query('SELECT revlog.id, revlog.cid, ease, lastIvl, time, revlog.type FROM revlog JOIN cards ON revlog.cid = cards.id ' \
+    'JOIN notes ON cards.nid = notes.id ' \
+    'WHERE cards.did IN (1691725909438, 1691370644857, 1758915141730, 1758914389578) AND revlog.type < 4', connection
+                                )
 
-ml_dataframe = ml_dataframe.sort_values(['cid', 'id'])
+    full_dataframe = pd.read_sql_query('SELECT * FROM revlog JOIN cards ON revlog.cid = cards.id JOIN notes ON cards.nid = notes.id WHERE cards.did IN (1691725909438, 1691370644857, 1758915141730, 1758914389578)', connection)
 
-# Creating 2 x column's for logistic regression, including adding a third called Successful to determine if the review was successful or not. 
-ml_dataframe['Days Since Review'] = ml_dataframe.groupby('cid')['id'].diff() / 86400000
-ml_dataframe['Successful'] = ml_dataframe['ease'] > 1
-ml_dataframe['Previous Successes'] = ml_dataframe.groupby('cid')['Successful'].cumsum().groupby(ml_dataframe['cid']).shift().astype('Int64')
-inverted = ~ml_dataframe['Successful']
+    return ml_dataframe, full_dataframe
 
-# The below column was particularly tricky, needing to use groupby twice gave me trouble. Initially I was attempting to cumsum on a NaN value and receiving an error.
-ml_dataframe['Previous Failures'] = inverted.groupby(ml_dataframe['cid']).cumsum().groupby(ml_dataframe['cid']).shift().astype('Int64')
+def data_preparation(ml_dataframe):
+    ml_dataframe = ml_dataframe.sort_values(['cid', 'id'])
 
-# Creating a new dataframe with only type = 1, since in Anki, this signifies a regular scheduled review.
-full_training_dataframe = ml_dataframe.query("type == 1")
+    # Creating 3 x column's for logistic regression, including adding a third called Successful to determine if the review was successful or not. 
+    ml_dataframe['Days Since Review'] = ml_dataframe.groupby('cid')['id'].diff() / 86400000
+    ml_dataframe['Successful'] = ml_dataframe['ease'] > 1
+    ml_dataframe['Previous Successes'] = ml_dataframe.groupby('cid')['Successful'].cumsum().groupby(ml_dataframe['cid']).shift().astype('Int64')
+    inverted = ~ml_dataframe['Successful']
 
-# Creating x and y axis's with x representing only the data needed to train/make a prediction and y representing whether the respective training/prediction was correct/incorrect.
-#column 7 9 and 10 i think 
-X = full_training_dataframe[['Days Since Review', 'Previous Successes', 'Previous Failures']]
-y = full_training_dataframe['Successful']
+    # The below column was particularly tricky, needing to use groupby twice gave me trouble. Initially I was attempting to cumsum on a NaN value and receiving an error.
+    ml_dataframe['Previous Failures'] = inverted.groupby(ml_dataframe['cid']).cumsum().groupby(ml_dataframe['cid']).shift().astype('Int64')
 
-# This splits the original x and y lists into two separate lists for each variable, one for training the model and one for testing it.
-x_train, x_test, y_train, y_test = train_test_split(X, y, test_size = 0.20, shuffle=False)
-model = make_pipeline(StandardScaler(), LogisticRegression(class_weight='balanced', max_iter=1000))
+    # Tested lastIvl as a 4th column and the difference was negligible, removing it and continuing to work on accuracy. 
 
-# Training and fitting the model, using a custom prediction metric to adjust threshold.
-model.fit(x_train, y_train)
-custom_prediction = (model.predict_proba(x_test)[:, 0] <= 0.47).astype(int)
-score = accuracy_score(y_test, custom_prediction)
+    # Creating a new dataframe with only type = 1, since in Anki, this signifies a regular scheduled review (as opposed to relearning, custom, etc).
+    full_training_dataframe = ml_dataframe.query('type == 1').sort_values('id')
+    full_training_dataframe['Previous Regular Review Successful'] = full_training_dataframe.groupby('cid')['Successful'].shift()
 
+    # Dropping empty values from Previous Regular Review Successful, necessary because the shift creates null (NaN) values which are unacceptable when fitting a model.
+    full_training_dataframe = full_training_dataframe.dropna()
 
-# Total successful reviews in 20% test value
-percent_true = y_test.mean()
-#print(percent_true)
+    # Creating x and y axis's with x representing only the data needed to train/make a prediction and y representing whether the respective training/prediction was correct/incorrect.
+    X = full_training_dataframe[['Days Since Review', 'Previous Successes', 'Previous Failures', 'Previous Regular Review Successful']]
+    y = full_training_dataframe['Successful']
+    return X, y
 
-# Total predicted successful and unsuccessful reviews in 20% test value 
-count = pd.Series(custom_prediction)
-count = count.value_counts()
+def train_model(X, y):
+    # This splits the original x and y lists into two separate lists for each variable, one for training the model and one for testing it. The test size being .20 allocates 20% as leftover data and 80% as training data.
+    x_train, x_test, y_train, y_test = train_test_split(X, y, test_size = 0.20, shuffle=False)
+    model = make_pipeline(StandardScaler(), LogisticRegression(class_weight='balanced', max_iter=1000))
 
-# The first column represents the odds of forgetting
-print(count)
+    # Training and fitting the model, using a custom prediction metric to adjust threshold.
+    model.fit(x_train, y_train)
+    return model, x_test, y_test
+    
+def model_evaluation(model, x_test, y_test):
+    # Using a custom prediction metric to adjust threshold
+    custom_prediction = (model.predict_proba(x_test)[:, 0] <= 0.48).astype(int)
 
+    # Creating a confusion matrix to reflect correct number of predictions as a 2x2 matrix.
+    matrix = confusion_matrix(y_test, custom_prediction)
 
-matrix1 = confusion_matrix(y_test, custom_prediction)
-print(matrix1)
+    return custom_prediction
+
+def confusion_matrix_graph(y_test, custom_prediction):
+    # Confusion Matrix graph that more visually displays the number of predictions correct and incorrect as a 2x2 matrix.
+    ConfusionMatrixDisplay.from_predictions(y_test, custom_prediction, display_labels=["Forgotten", "Remembered"], )
+    plt.title("Anki Review Prediction Confusion Matrix")
+
+def additional_calculations(full_dataframe):
+    # Here is where i will include additional ideas such as: take all reviews and find an average amount of time per review, find average ivl, average time the review was at, card with most reviews, etc etc. Especially if my machine learning model is not particularly accurate, also total reviews ever
+
+    cid = full_dataframe['cid'].value_counts().idxmax()
+    most_frequent_word = full_dataframe.query('cid == @cid').iloc[:, 33].str.split('\x1f', expand=True)
+    # Working on the below
+    most_frequent_word_count = full_dataframe.query('cid == @cid').iloc[0].value_counts()
+    print(most_frequent_word)
+    print(most_frequent_word_count)
+    print(f"The word I have reviewed the most times is: {most_frequent_word[0].iloc[0]}, with a total number of ")
+    
+
+main()
 
 # Database resource https://github.com/ankidroid/Anki-Android/wiki/Database-Structure
 # https://github.com/ankidroid/Anki-Android/wiki/Database%E2%80%90Structure%E2%80%902026#34-revlog--review-log
 # Another database resource https://docs.ankiweb.net/manual/stats
-
-# Additional ideas on top of model prediction: Take all reviews and find an average amount of time per review, find average ivl, average time the review was at, etc etc. 
-# Depending on how long cleaning data takes to figure out
-
-connection.commit()
-connection.close()
