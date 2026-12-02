@@ -10,17 +10,17 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
-from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
+from sklearn.metrics import ConfusionMatrixDisplay, accuracy_score
 import matplotlib.pyplot as plt
 
 def main():
     ml_dataframe, full_dataframe = load_reviews()
-    #X, y = data_preparation(ml_dataframe)
-    #model, x_test, y_test = train_model(X, y)
-    #custom_prediction = model_evaluation(model, x_test, y_test)
-    #confusion_matrix_graph(y_test, custom_prediction)
-    #plt.show()
-    print(full_dataframe)
+    X, y = data_preparation(ml_dataframe)
+    model, x_test, y_test = train_model(X, y)
+    custom_prediction, accuracy = model_evaluation(model, x_test, y_test)
+    confusion_matrix_graph(y_test, custom_prediction, accuracy)
+    plt.show()
+    print(ml_dataframe)
     additional_calculations(full_dataframe)
 
 def load_reviews():
@@ -29,7 +29,7 @@ def load_reviews():
 
     # Actual machine learning dataframe that pulls particular columns needed to evaluate things like days since review, previous successes/failures, etc. 
     # Removed flds while working with data columns to better visualize without unevenness
-    ml_dataframe = pd.read_sql_query('SELECT revlog.id, revlog.cid, ease, lastIvl, time, revlog.type FROM revlog JOIN cards ON revlog.cid = cards.id ' \
+    ml_dataframe = pd.read_sql_query('SELECT revlog.id, revlog.cid, ease, lastIvl, revlog.type FROM revlog JOIN cards ON revlog.cid = cards.id ' \
     'JOIN notes ON cards.nid = notes.id ' \
     'WHERE cards.did IN (1691725909438, 1691370644857, 1758915141730, 1758914389578) AND revlog.type < 4', connection
                                 )
@@ -69,23 +69,31 @@ def train_model(X, y):
     x_train, x_test, y_train, y_test = train_test_split(X, y, test_size = 0.20, shuffle=False)
     model = make_pipeline(StandardScaler(), LogisticRegression(class_weight='balanced', max_iter=1000))
 
-    # Training and fitting the model, using a custom prediction metric to adjust threshold.
+    # Training and fitting the model
     model.fit(x_train, y_train)
     return model, x_test, y_test
     
 def model_evaluation(model, x_test, y_test):
     # Using a custom prediction metric to adjust threshold
     custom_prediction = (model.predict_proba(x_test)[:, 0] <= 0.48).astype(int)
+    accuracy = accuracy_score(y_test, custom_prediction)
 
-    # Creating a confusion matrix to reflect correct number of predictions as a 2x2 matrix.
-    matrix = confusion_matrix(y_test, custom_prediction)
+    return custom_prediction, accuracy
 
-    return custom_prediction
-
-def confusion_matrix_graph(y_test, custom_prediction):
+def confusion_matrix_graph(y_test, custom_prediction, accuracy):
     # Confusion Matrix graph that more visually displays the number of predictions correct and incorrect as a 2x2 matrix.
-    ConfusionMatrixDisplay.from_predictions(y_test, custom_prediction, display_labels=["Forgotten", "Remembered"], )
-    plt.title("Anki Review Prediction Confusion Matrix")
+    matrix = ConfusionMatrixDisplay.from_predictions(y_test, custom_prediction, display_labels=["Forgotten", "Remembered"],)
+    tn = (matrix.confusion_matrix[0,0] / (matrix.confusion_matrix[0,0] + matrix.confusion_matrix[0, 1]) * 100)
+    fn = 100 - tn
+    fp = (matrix.confusion_matrix[1,0] / (matrix.confusion_matrix[1,0] + matrix.confusion_matrix[1,1]) * 100)
+    tp = 100 - fp
+    matrix.text_[0,0].set_text(f"Actually Forgotten\n Reviews: \n{matrix.confusion_matrix[0,0]}\n\nPercent: {tn:.1f}%")
+    matrix.text_[0,1].set_text(f"Predicted Forgotten\n Reviews: \n{matrix.confusion_matrix[0,1]}\n\nPercent: {fn:.1f}%")
+    matrix.text_[1,0].set_text(f"Predicted Remembered\n Reviews: \n{matrix.confusion_matrix[1,0]}\n\nPercent: {fp:.1f}%")
+    matrix.text_[1,1].set_text(f"Actually Remembered\n Reviews: \n{matrix.confusion_matrix[1,1]}\n\nPercent: {tp:.1f}%")
+
+    plt.suptitle("Anki Review Prediction Confusion Matrix")
+    plt.title(f"Total accuracy: {accuracy * 100:.2f}%")
 
 def additional_calculations(full_dataframe):
     # Here is where i will include additional ideas such as: take all reviews and find an average amount of time per review, find average ivl, average time the review was at, card with most reviews, etc etc. Especially if my machine learning model is not particularly accurate, also total reviews ever
@@ -97,7 +105,7 @@ def additional_calculations(full_dataframe):
     print(f"The word I have reviewed the most times is: {most_frequent_word[0].iloc[0]}, with a total number of {most_frequent_word_count}")
 
     #  Below section calculates average time a review was conducted at, WIP
-    average_time = full_dataframe['id'].sum() / len(full_dataframe['id']) / 86400
+    average_time = full_dataframe['id'].sum() / len(full_dataframe['id']) / 86400000
     print(average_time)
 
 
